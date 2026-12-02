@@ -156,23 +156,95 @@
 
     var badAnimations = [];
     var layoutProps = /^(height|width|top|left|right|bottom|margin|padding)/i;
+    var kfMetaKeys = { offset: 1, computedOffset: 1, easing: 1, composite: 1 };
     if (typeof document.getAnimations === "function") {
       document.getAnimations().forEach(function (anim) {
         var timing = anim.effect && anim.effect.getTiming ? anim.effect.getTiming() : {};
         var dur = typeof timing.duration === "number" ? timing.duration : 0;
+        var easing = typeof timing.easing === "string" ? timing.easing.trim() : "";
         var target = anim.effect && anim.effect.target ? cssPath(anim.effect.target) : "unknown";
-        if (dur > 240 && timing.iterations !== Infinity) {
-          badAnimations.push({ selector: target, reason: "duration_gt_240ms", duration: dur });
-        }
+        var kfProps = [];
         if (anim.effect && typeof anim.effect.getKeyframes === "function") {
           anim.effect.getKeyframes().forEach(function (kf) {
             Object.keys(kf).forEach(function (k) {
+              if (!kfMetaKeys[k] && kfProps.indexOf(k) < 0) kfProps.push(k);
               if (layoutProps.test(k)) badAnimations.push({ selector: target, reason: "layout_thrash_" + k });
             });
           });
         }
+        var onlyCompositor = kfProps.length > 0 && kfProps.every(function (p) {
+          return p === "transform" || p === "opacity";
+        });
+        var allowedSpringRelease = easing.indexOf("linear(") === 0 && onlyCompositor && dur <= 450;
+        if (dur > 240 && timing.iterations !== Infinity && !allowedSpringRelease) {
+          badAnimations.push({ selector: target, reason: "duration_gt_240ms", duration: dur });
+        }
       });
     }
+
+    var isReducedMotion = Boolean(
+      (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ||
+      (document.documentElement && document.documentElement.getAttribute("data-reduce-motion") === "true")
+    );
+    var degradedTransitions = [];
+    if (!isReducedMotion) {
+      document.querySelectorAll(".ux-btn-squish, [data-ux-spring], .btn").forEach(function (el) {
+        if (el.closest("template")) return;
+        var cs = window.getComputedStyle(el);
+        var durs = String(cs.transitionDuration || "0s").split(",");
+        var allZero = durs.every(function (p) {
+          var v = parseFloat(p.trim());
+          return isNaN(v) || v <= 0;
+        });
+        if (allZero) {
+          degradedTransitions.push({
+            selector: cssPath(el),
+            transitionDuration: cs.transitionDuration || "0s",
+            transitionProperty: cs.transitionProperty || "all"
+          });
+        }
+      });
+    }
+
+    var singleStrokeViolations = [];
+    document.querySelectorAll("[data-ux-single-stroke], .ux-single-stroke").forEach(function (container) {
+      if (container.closest("template")) return;
+      container.querySelectorAll("button, .btn, [role='button']").forEach(function (btn) {
+        if (btn === container || btn.closest("template")) return;
+        var cs = window.getComputedStyle(btn);
+        var sides = [
+          [parseFloat(cs.borderTopWidth || "0"), cs.borderTopStyle],
+          [parseFloat(cs.borderRightWidth || "0"), cs.borderRightStyle],
+          [parseFloat(cs.borderBottomWidth || "0"), cs.borderBottomStyle],
+          [parseFloat(cs.borderLeftWidth || "0"), cs.borderLeftStyle]
+        ];
+        var maxW = 0;
+        sides.forEach(function (s) {
+          if (s[1] && s[1] !== "none" && s[0] > maxW) maxW = s[0];
+        });
+        if (maxW > 0.2) {
+          singleStrokeViolations.push({
+            container: cssPath(container),
+            selector: cssPath(btn),
+            borderWidth: Math.round(maxW * 100) / 100
+          });
+        }
+      });
+    });
+
+    var missingTabularNums = [];
+    document.querySelectorAll("[data-tabular], .log-time, .ping-ms, .metric-val").forEach(function (el) {
+      if (el.closest("template")) return;
+      var cs = window.getComputedStyle(el);
+      var fvn = (cs.fontVariantNumeric || "").toLowerCase();
+      var ffs = (cs.fontFeatureSettings || "").toLowerCase();
+      if (fvn.indexOf("tabular-nums") < 0 && ffs.indexOf("tnum") < 0) {
+        missingTabularNums.push({
+          selector: cssPath(el),
+          fontVariantNumeric: cs.fontVariantNumeric || "normal"
+        });
+      }
+    });
 
     var visibleStatusBlocks = [];
     document.querySelectorAll("[role='status'], [role='alert'], .missing-guidance, .missing-item-guide, .error-msg, dialog[open], form, section, details[open]").forEach(function (el) {
@@ -207,6 +279,9 @@
       staticGuides: staticGuides,
       unguardedForms: unguardedForms,
       badAnimations: badAnimations,
+      degradedTransitions: degradedTransitions,
+      singleStrokeViolations: singleStrokeViolations,
+      missingTabularNums: missingTabularNums,
       unsafePrompts: unsafePrompts,
       visibleStatusBlocks: visibleStatusBlocks,
       hasEmoji: hasEmoji,
@@ -319,6 +394,32 @@
                 message: tb.id + " 违背 AI 安全边界墓碑（提示词缺少禁明文凭据负向护栏）：" + sel
               });
             }
+          });
+        });
+      } else if (tb.verb === "single_stroke_border") {
+        sels.forEach(function (sel) {
+          document.querySelectorAll(sel).forEach(function (container) {
+            container.querySelectorAll("button, .btn, [role='button']").forEach(function (btn) {
+              if (btn === container || btn.closest("template")) return;
+              var cs = window.getComputedStyle(btn);
+              var sides = [
+                [parseFloat(cs.borderTopWidth || "0"), cs.borderTopStyle],
+                [parseFloat(cs.borderRightWidth || "0"), cs.borderRightStyle],
+                [parseFloat(cs.borderBottomWidth || "0"), cs.borderBottomStyle],
+                [parseFloat(cs.borderLeftWidth || "0"), cs.borderLeftStyle]
+              ];
+              var maxW = 0;
+              sides.forEach(function (s) {
+                if (s[1] && s[1] !== "none" && s[0] > maxW) maxW = s[0];
+              });
+              if (maxW > 0.2) {
+                violations.push({
+                  rule: "LEDGER_" + tb.id + "_SINGLE_STROKE_BORDER",
+                  selector: sel,
+                  message: tb.id + " 违背单闭合边框墓碑（有边框容器内子按钮存在多余显式边框 " + (Math.round(maxW * 100) / 100) + "px）：" + cssPath(btn)
+                });
+              }
+            });
           });
         });
       } else if (tb.verb === "dirty_input_pinned") {

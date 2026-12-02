@@ -1,0 +1,318 @@
+/* ==========================================================================
+   Minimal UX Motion Guard — Brand-Neutral Physics & Optics Spec (v1)
+   Zero external dependencies. Zero brand skin colors. Zero emojis.
+   ========================================================================== */
+
+:root {
+  /* 1. Five-tier duration scale */
+  --ux-dur-fast: 60ms;
+  --ux-dur-snap: 120ms;
+  --ux-dur-base: 200ms;
+  --ux-dur-sheet: 300ms;
+  --ux-dur-slow: 450ms;
+
+  /* 2. Physical easing curves & 15-stop harmonic spring */
+  --ux-ease-swift: cubic-bezier(0.16, 1, 0.3, 1);
+  --ux-ease-out: cubic-bezier(0.165, 0.84, 0.44, 1);
+  --ux-ease-snap: cubic-bezier(0.32, 0.72, 0, 1);
+  --ux-ease-standard: cubic-bezier(0.22, 1, 0.36, 1);
+  --ux-ease-spring: linear(
+    0, .2459, .6526, .9468, 1.0764, 1.0915, 1.0585, 1.0219,
+    .9993, .9914, .9921, .9957, .9988, 1.0004, 1
+  );
+
+  /* 3. Retina hairline & concentric radius */
+  --ux-ring-hairline: 1px;
+  --ux-radius-inner: 8px;
+  --ux-radius-gap: 4px;
+  --ux-radius-outer: calc(var(--ux-radius-inner, 8px) + var(--ux-radius-gap, 4px));
+
+  /* 4. Brand-neutral surfaces, borders & dual-ring popover shadow (Light) */
+  --ux-border-subtle: rgba(15, 23, 42, 0.10);
+  --ux-shadow-popover:
+    0 0 0 1px rgba(15, 23, 42, 0.08),
+    0 8px 24px rgba(15, 23, 42, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.06);
+
+  /* 5. Scroll-fade & skeleton defaults */
+  --ux-scroll-fade-size: 28px;
+  --ux-scroll-fade-top-raw: 0px;
+  --ux-scroll-fade-bottom-raw: 0px;
+  --ux-scroll-fade-top-on: 1;
+  --ux-scroll-fade-bottom-on: 1;
+  --ux-scroll-fade-y-active: 0;
+  --ux-scroll-fade-top: 0px;
+  --ux-scroll-fade-bottom: 0px;
+
+  --ux-skel-i: 0;
+  --ux-skeleton-base: rgba(15, 23, 42, 0.05);
+  --ux-skeleton-sheen: rgba(15, 23, 42, 0.05);
+}
+
+/* Retina @2x / @3x hairline compensation */
+@media (-webkit-min-device-pixel-ratio: 2), (min-resolution: 2dppx), (resolution >= 2x) {
+  :root {
+    --ux-ring-hairline: 0.5px;
+  }
+}
+@media (-webkit-min-device-pixel-ratio: 3), (min-resolution: 3dppx), (resolution >= 3x) {
+  :root {
+    --ux-ring-hairline: calc(1px / 3);
+  }
+}
+
+/* Dark mode: invert outer ring into inner top-edge bevel */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light):not([data-mode="light"]) {
+    --ux-border-subtle: rgba(255, 255, 255, 0.10);
+    --ux-shadow-popover:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+      0 12px 32px rgba(0, 0, 0, 0.58),
+      0 2px 8px rgba(0, 0, 0, 0.42);
+    --ux-skeleton-base: rgba(255, 255, 255, 0.075);
+    --ux-skeleton-sheen: rgba(255, 255, 255, 0.075);
+  }
+}
+.dark,
+[data-mode="dark"] {
+  --ux-border-subtle: rgba(255, 255, 255, 0.10);
+  --ux-shadow-popover:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.10),
+    0 12px 32px rgba(0, 0, 0, 0.58),
+    0 2px 8px rgba(0, 0, 0, 0.42);
+  --ux-skeleton-base: rgba(255, 255, 255, 0.075);
+  --ux-skeleton-sheen: rgba(255, 255, 255, 0.075);
+}
+
+/* ==========================================================================
+   Asymmetric Press Clutch (.ux-btn-squish)
+   ========================================================================== */
+.ux-btn-squish {
+  transform-origin: 50%;
+  transition: transform var(--ux-dur-slow) var(--ux-ease-spring);
+}
+.ux-btn-squish:active,
+:active > .ux-btn-squish {
+  transform: scale(0.975);
+  transition: transform var(--ux-dur-fast) ease-out;
+}
+
+/* ==========================================================================
+   Optical Utilities: Hairline, Popover, Single-Stroke, Tabular Nums
+   ========================================================================== */
+.ux-hairline {
+  border-width: var(--ux-ring-hairline);
+}
+
+.ux-popover {
+  box-shadow: var(--ux-shadow-popover);
+  border-radius: var(--ux-radius-outer);
+}
+
+.ux-single-stroke,
+[data-ux-single-stroke] {
+  border: var(--ux-ring-hairline) solid var(--ux-border-subtle);
+  border-radius: var(--ux-radius-outer);
+}
+.ux-single-stroke :is(button, .btn, [role="button"], .ux-chip),
+[data-ux-single-stroke] :is(button, .btn, [role="button"], .ux-chip) {
+  border: none;
+}
+
+.ux-tabular {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* ==========================================================================
+   7-Stop Perceptual Gamma Scroll Fade (.ux-scroll-fade-y)
+   ========================================================================== */
+@property --ux-scroll-fade-size       { syntax: "<length>"; inherits: false; initial-value: 28px; }
+@property --ux-scroll-fade-top-raw    { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --ux-scroll-fade-bottom-raw { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --ux-scroll-fade-top-on     { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --ux-scroll-fade-bottom-on  { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --ux-scroll-fade-y-active   { syntax: "<number>"; inherits: false; initial-value: 0; }
+@property --ux-scroll-fade-top        { syntax: "<length>"; inherits: false; initial-value: 0px; }
+@property --ux-scroll-fade-bottom     { syntax: "<length>"; inherits: false; initial-value: 0px; }
+
+@keyframes ux-scroll-fade-top {
+  0%   { --ux-scroll-fade-top-raw: 0px; }
+  100% { --ux-scroll-fade-top-raw: var(--ux-scroll-fade-size); }
+}
+@keyframes ux-scroll-fade-bottom {
+  0%   { --ux-scroll-fade-bottom-raw: var(--ux-scroll-fade-size); }
+  100% { --ux-scroll-fade-bottom-raw: 0px; }
+}
+@keyframes ux-scroll-fade-y-active {
+  0%, 100% { --ux-scroll-fade-y-active: 1; }
+}
+
+.ux-scroll-fade-y {
+  scroll-padding-block:
+    calc(var(--ux-scroll-fade-size) * var(--ux-scroll-fade-top-on))
+    calc(var(--ux-scroll-fade-size) * var(--ux-scroll-fade-bottom-on));
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(0, 0, 0, 0.05) calc(var(--ux-scroll-fade-size) * 0.15),
+    rgba(0, 0, 0, 0.15) calc(var(--ux-scroll-fade-size) * 0.30),
+    rgba(0, 0, 0, 0.30) calc(var(--ux-scroll-fade-size) * 0.45),
+    rgba(0, 0, 0, 0.50) calc(var(--ux-scroll-fade-size) * 0.60),
+    rgba(0, 0, 0, 0.70) calc(var(--ux-scroll-fade-size) * 0.75),
+    rgba(0, 0, 0, 0.85) calc(var(--ux-scroll-fade-size) * 0.87),
+    #000 var(--ux-scroll-fade-size),
+    #000 calc(100% - var(--ux-scroll-fade-size)),
+    rgba(0, 0, 0, 0.85) calc(100% - var(--ux-scroll-fade-size) * 0.87),
+    rgba(0, 0, 0, 0.70) calc(100% - var(--ux-scroll-fade-size) * 0.75),
+    rgba(0, 0, 0, 0.50) calc(100% - var(--ux-scroll-fade-size) * 0.60),
+    rgba(0, 0, 0, 0.30) calc(100% - var(--ux-scroll-fade-size) * 0.45),
+    rgba(0, 0, 0, 0.15) calc(100% - var(--ux-scroll-fade-size) * 0.30),
+    rgba(0, 0, 0, 0.05) calc(100% - var(--ux-scroll-fade-size) * 0.15),
+    transparent
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent,
+    rgba(0, 0, 0, 0.05) calc(var(--ux-scroll-fade-size) * 0.15),
+    rgba(0, 0, 0, 0.15) calc(var(--ux-scroll-fade-size) * 0.30),
+    rgba(0, 0, 0, 0.30) calc(var(--ux-scroll-fade-size) * 0.45),
+    rgba(0, 0, 0, 0.50) calc(var(--ux-scroll-fade-size) * 0.60),
+    rgba(0, 0, 0, 0.70) calc(var(--ux-scroll-fade-size) * 0.75),
+    rgba(0, 0, 0, 0.85) calc(var(--ux-scroll-fade-size) * 0.87),
+    #000 var(--ux-scroll-fade-size),
+    #000 calc(100% - var(--ux-scroll-fade-size)),
+    rgba(0, 0, 0, 0.85) calc(100% - var(--ux-scroll-fade-size) * 0.87),
+    rgba(0, 0, 0, 0.70) calc(100% - var(--ux-scroll-fade-size) * 0.75),
+    rgba(0, 0, 0, 0.50) calc(100% - var(--ux-scroll-fade-size) * 0.60),
+    rgba(0, 0, 0, 0.30) calc(100% - var(--ux-scroll-fade-size) * 0.45),
+    rgba(0, 0, 0, 0.15) calc(100% - var(--ux-scroll-fade-size) * 0.30),
+    rgba(0, 0, 0, 0.05) calc(100% - var(--ux-scroll-fade-size) * 0.15),
+    transparent
+  );
+}
+
+@supports (animation-timeline: scroll()) {
+  .ux-scroll-fade-y {
+    --ux-scroll-fade-top: calc(var(--ux-scroll-fade-top-raw) * var(--ux-scroll-fade-y-active) * var(--ux-scroll-fade-top-on));
+    --ux-scroll-fade-bottom: calc(var(--ux-scroll-fade-bottom-raw) * var(--ux-scroll-fade-y-active) * var(--ux-scroll-fade-bottom-on));
+    animation-name: ux-scroll-fade-top, ux-scroll-fade-bottom, ux-scroll-fade-y-active;
+    animation-duration: auto;
+    animation-timing-function: linear;
+    animation-fill-mode: both, both, none;
+    animation-timeline: scroll(self);
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent,
+      rgba(0, 0, 0, 0.05) calc(var(--ux-scroll-fade-top) * 0.15),
+      rgba(0, 0, 0, 0.15) calc(var(--ux-scroll-fade-top) * 0.30),
+      rgba(0, 0, 0, 0.30) calc(var(--ux-scroll-fade-top) * 0.45),
+      rgba(0, 0, 0, 0.50) calc(var(--ux-scroll-fade-top) * 0.60),
+      rgba(0, 0, 0, 0.70) calc(var(--ux-scroll-fade-top) * 0.75),
+      rgba(0, 0, 0, 0.85) calc(var(--ux-scroll-fade-top) * 0.87),
+      #000 var(--ux-scroll-fade-top),
+      #000 calc(100% - var(--ux-scroll-fade-bottom)),
+      rgba(0, 0, 0, 0.85) calc(100% - var(--ux-scroll-fade-bottom) * 0.87),
+      rgba(0, 0, 0, 0.70) calc(100% - var(--ux-scroll-fade-bottom) * 0.75),
+      rgba(0, 0, 0, 0.50) calc(100% - var(--ux-scroll-fade-bottom) * 0.60),
+      rgba(0, 0, 0, 0.30) calc(100% - var(--ux-scroll-fade-bottom) * 0.45),
+      rgba(0, 0, 0, 0.15) calc(100% - var(--ux-scroll-fade-bottom) * 0.30),
+      rgba(0, 0, 0, 0.05) calc(100% - var(--ux-scroll-fade-bottom) * 0.15),
+      transparent
+    );
+    mask-image: linear-gradient(
+      to bottom,
+      transparent,
+      rgba(0, 0, 0, 0.05) calc(var(--ux-scroll-fade-top) * 0.15),
+      rgba(0, 0, 0, 0.15) calc(var(--ux-scroll-fade-top) * 0.30),
+      rgba(0, 0, 0, 0.30) calc(var(--ux-scroll-fade-top) * 0.45),
+      rgba(0, 0, 0, 0.50) calc(var(--ux-scroll-fade-top) * 0.60),
+      rgba(0, 0, 0, 0.70) calc(var(--ux-scroll-fade-top) * 0.75),
+      rgba(0, 0, 0, 0.85) calc(var(--ux-scroll-fade-top) * 0.87),
+      #000 var(--ux-scroll-fade-top),
+      #000 calc(100% - var(--ux-scroll-fade-bottom)),
+      rgba(0, 0, 0, 0.85) calc(100% - var(--ux-scroll-fade-bottom) * 0.87),
+      rgba(0, 0, 0, 0.70) calc(100% - var(--ux-scroll-fade-bottom) * 0.75),
+      rgba(0, 0, 0, 0.50) calc(100% - var(--ux-scroll-fade-bottom) * 0.60),
+      rgba(0, 0, 0, 0.30) calc(100% - var(--ux-scroll-fade-bottom) * 0.45),
+      rgba(0, 0, 0, 0.15) calc(100% - var(--ux-scroll-fade-bottom) * 0.30),
+      rgba(0, 0, 0, 0.05) calc(100% - var(--ux-scroll-fade-bottom) * 0.15),
+      transparent
+    );
+  }
+}
+
+/* ==========================================================================
+   Skeleton Ground Truth (2s / linear / 105deg + RTL reverse)
+   ========================================================================== */
+@keyframes ux-skeleton-sweep {
+  0%   { transform: translate(-100%); }
+  100% { transform: translate(100%); }
+}
+@keyframes ux-skeleton-breathe {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.6; }
+}
+
+.ux-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--ux-radius-inner);
+  background-color: var(--ux-skeleton-base);
+}
+.ux-skeleton[data-motion="wave"] {
+  animation: ux-skeleton-breathe 2s ease-in-out calc(var(--ux-skel-i, 0) * 90ms) infinite;
+}
+.ux-skeleton[data-motion="lockstep"] {
+  animation: ux-skeleton-breathe 2s ease-in-out infinite;
+}
+.ux-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translate(-100%);
+  background: linear-gradient(
+    105deg,
+    transparent 35%,
+    var(--ux-skeleton-sheen) 50%,
+    transparent 65%
+  );
+  animation: ux-skeleton-sweep 2s linear infinite backwards;
+  pointer-events: none;
+}
+:dir(rtl) .ux-skeleton::after,
+[dir="rtl"] .ux-skeleton::after {
+  background-image: linear-gradient(
+    255deg,
+    transparent 35%,
+    var(--ux-skeleton-sheen) 50%,
+    transparent 65%
+  );
+  animation-direction: reverse;
+}
+
+/* ==========================================================================
+   Reduced Motion Safeguards
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ux-dur-fast: 0ms;
+    --ux-dur-snap: 0ms;
+    --ux-dur-base: 0ms;
+    --ux-dur-sheet: 0ms;
+    --ux-dur-slow: 0ms;
+  }
+  .ux-btn-squish,
+  .ux-btn-squish:active,
+  :active > .ux-btn-squish {
+    transition: none;
+    transform: none;
+  }
+  .ux-skeleton[data-motion] {
+    animation-duration: 0.01ms;
+    animation-iteration-count: 1;
+  }
+  .ux-skeleton::after {
+    display: none;
+  }
+}

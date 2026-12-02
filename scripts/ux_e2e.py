@@ -11,6 +11,8 @@ Subcommands:
       Compiles raw interaction episode logs into a plain-Chinese UX scorecard and evaluates HYP-* thresholds.
   python3 scripts/ux_e2e.py compare <before.jsonl> <after.jsonl> [--json]
       Quantifies Before vs After experience improvements (direct hit rate, recovery rate, friction delta).
+  python3 scripts/ux_e2e.py check-assets <css_path> [--json]
+      Verifies self-contained CSS asset integrity (no undefined var(--*) references, no orphaned @keyframes).
 """
 from __future__ import annotations
 
@@ -169,7 +171,7 @@ def _find_chromium_binary() -> Optional[str]:
 # 2. Executable Living Ledger Parser (Tombstones & Hypothesis Thresholds)
 # ---------------------------------------------------------------------------
 _TOMBSTONE_RE = re.compile(
-    r"`?(borderless_shell|rest_hidden|primary_enabled|form_novalidate|prompt_guard|dirty_input_pinned):([^`\s|]+)`?"
+    r"`?(borderless_shell|rest_hidden|primary_enabled|form_novalidate|prompt_guard|dirty_input_pinned|single_stroke_border):([^`\s|]+)`?"
 )
 _HYPOTHESIS_RE = re.compile(r"`?([a-z0-9_]+)\s*>=\s*([0-9]+(?:\.[0-9]+)?)\s*\(min_([a-z0-9_]+)=(\d+)\)`?")
 
@@ -277,11 +279,22 @@ def audit_url(url: str, ledger_path: Optional[Path] = None) -> Dict[str, Any]:
             # Ensure probe is injected even if page loaded fast
             eval_js(f"if (!window.__UX_GUARD__) {{ {probe_src} }}")
 
-            # Scan stylesheet transitions for duration > 240ms or layout thrashing
+            # Scan stylesheet transitions for duration > 240ms (allowing linear() transform/opacity <= 450ms) or layout thrashing
             css_violations = eval_js(
                 """(() => {
                   const bad = [];
                   const layoutRe = /\\b(height|width|margin|padding|top|left)\\b/;
+                  const splitTop = (s) => {
+                    const out = []; let cur = ''; let depth = 0;
+                    for (const ch of String(s || '')) {
+                      if (ch === '(') depth++;
+                      else if (ch === ')') depth = Math.max(0, depth - 1);
+                      if (ch === ',' && depth === 0) { out.push(cur.trim()); cur = ''; }
+                      else cur += ch;
+                    }
+                    if (cur.trim()) out.push(cur.trim());
+                    return out;
+                  };
                   for (const sheet of Array.from(document.styleSheets || [])) {
                     let rules = [];
                     try { rules = Array.from(sheet.cssRules || []); } catch (_) { continue; }
@@ -295,11 +308,18 @@ def audit_url(url: str, ledger_path: Optional[Path] = None) -> Dict[str, Any]:
                       if (layoutRe.test(prop)) {
                         bad.push({ selector: r.selectorText || 'rule', reason: 'layout_transition_' + prop });
                       }
-                      const durStr = r.style.transitionDuration || '';
-                      for (const part of durStr.split(',')) {
-                        const s = part.trim();
+                      const props = splitTop(prop);
+                      const durs = splitTop(r.style.transitionDuration || '');
+                      const tfs = splitTop(r.style.transitionTimingFunction || '');
+                      for (let i = 0; i < durs.length; i += 1) {
+                        const s = durs[i];
                         const ms = s.endsWith('ms') ? parseFloat(s) : (s.endsWith('s') ? parseFloat(s) * 1000 : 0);
-                        if (ms > 240) bad.push({ selector: r.selectorText || 'rule', reason: 'duration_gt_240ms', ms });
+                        const p = (props[i % Math.max(1, props.length)] || '').toLowerCase();
+                        const tf = tfs[i % Math.max(1, tfs.length)] || '';
+                        const allowedSpring = tf.startsWith('linear(') && (p === 'transform' || p === 'opacity') && ms <= 450;
+                        if (ms > 240 && !allowedSpring) {
+                          bad.push({ selector: r.selectorText || 'rule', reason: 'duration_gt_240ms', ms });
+                        }
                       }
                     }
                   }
@@ -391,6 +411,24 @@ def audit_url(url: str, ledger_path: Optional[Path] = None) -> Dict[str, Any]:
                     "selector": av["selector"],
                     "message": f"运行态动画 {av['selector']} 越界（{av['reason']}）。",
                 })
+            for dt in (resting.get("degradedTransitions") or []):
+                violations.append({
+                    "rule": "RULE3_DEGRADED_TRANSITION",
+                    "selector": dt["selector"],
+                    "message": f"控件 {dt['selector']} 在非减弱动效下过渡退化为 {dt.get('transitionDuration', '0s')}（疑似缺失时长 Token）。",
+                })
+            for ss in (resting.get("singleStrokeViolations") or []):
+                violations.append({
+                    "rule": "OPTICS_SINGLE_STROKE_BORDER",
+                    "selector": ss["selector"],
+                    "message": f"单闭合容器 {ss['container']} 内嵌子按钮 {ss['selector']} 存在多余边框（{ss['borderWidth']}px）。",
+                })
+            for mt in (resting.get("missingTabularNums") or []):
+                violations.append({
+                    "rule": "OPTICS_MISSING_TABULAR_NUMS",
+                    "selector": mt["selector"],
+                    "message": f"动态读数元素 {mt['selector']} 缺失 font-variant-numeric: tabular-nums。",
+                })
             if (resting.get("cls") or 0) >= 0.05:
                 violations.append({
                     "rule": "RULE3_CLS_SHIFT",
@@ -438,6 +476,9 @@ def audit_url(url: str, ledger_path: Optional[Path] = None) -> Dict[str, Any]:
                 "resting_interactive_count": len(resting.get("interactive") or []),
                 "cls": resting.get("cls", 0),
                 "on_demand_delta": action_probe.get("delta"),
+                "degraded_transitions": resting.get("degradedTransitions") or [],
+                "single_stroke_violations": resting.get("singleStrokeViolations") or [],
+                "missing_tabular_nums": resting.get("missingTabularNums") or [],
                 "violations": violations,
             }
         finally:
@@ -706,6 +747,93 @@ def _print_log_human(rep: Dict[str, Any]) -> None:
             print(f"  {idx}. {rx}")
 
 
+def _strip_keyframes_blocks(css_no_comments: str) -> str:
+    out: List[str] = []
+    i = 0
+    n = len(css_no_comments)
+    kf_pat = re.compile(r"@keyframes\s+[a-zA-Z0-9_-]+[^{]*\{")
+    while i < n:
+        m = kf_pat.search(css_no_comments, i)
+        if not m:
+            out.append(css_no_comments[i:])
+            break
+        out.append(css_no_comments[i:m.start()])
+        depth = 1
+        j = m.end()
+        while j < n and depth > 0:
+            ch = css_no_comments[j]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            j += 1
+        i = j
+    return "".join(out)
+
+
+def check_assets(css_path: Path) -> Dict[str, Any]:
+    if not css_path.is_file():
+        return {
+            "ok": False,
+            "path": str(css_path),
+            "error": f"CSS file not found: {css_path}",
+            "defined_vars_count": 0,
+            "referenced_vars_count": 0,
+            "undefined_vars": [],
+            "keyframes_count": 0,
+            "orphaned_keyframes": [],
+        }
+    raw = css_path.read_text(encoding="utf-8")
+    stripped = re.sub(r"/\*[\s\S]*?\*/", "", raw)
+
+    defined_vars = set(re.findall(r"(?<![a-zA-Z0-9_-])(--[a-zA-Z0-9_-]+)\s*:", stripped))
+    defined_vars.update(re.findall(r"@property\s+(--[a-zA-Z0-9_-]+)\b", stripped))
+    referenced_vars = list(dict.fromkeys(re.findall(r"var\(\s*(--[a-zA-Z0-9_-]+)", stripped)))
+    undefined_vars = sorted({v for v in referenced_vars if v not in defined_vars})
+
+    keyframes = list(dict.fromkeys(re.findall(r"@keyframes\s+([a-zA-Z0-9_-]+)", stripped)))
+    without_kf = _strip_keyframes_blocks(stripped)
+    orphaned_keyframes: List[str] = []
+    for kf in keyframes:
+        pat = re.compile(
+            rf"animation(?:-name)?\s*:[^;}}]*(?<![a-zA-Z0-9_-]){re.escape(kf)}(?![a-zA-Z0-9_-])"
+        )
+        if not pat.search(without_kf):
+            orphaned_keyframes.append(kf)
+
+    ok = len(undefined_vars) == 0 and len(orphaned_keyframes) == 0
+    return {
+        "ok": ok,
+        "path": str(css_path),
+        "defined_vars_count": len(defined_vars),
+        "referenced_vars_count": len(referenced_vars),
+        "undefined_vars": undefined_vars,
+        "keyframes_count": len(keyframes),
+        "orphaned_keyframes": orphaned_keyframes,
+    }
+
+
+def _print_check_assets_human(res: Dict[str, Any]) -> None:
+    status = "通过" if res["ok"] else "未通过"
+    print(f"=== Minimal UX Motion Guard · CSS 资产自检 [{status}] ===")
+    print(f"- 目标文件：{res['path']}")
+    if res.get("error"):
+        print(f"- 错误：{res['error']}")
+        return
+    print(
+        f"- 变量检查：已定义 {res['defined_vars_count']} 个，"
+        f"引用 {res['referenced_vars_count']} 个，未定义 {len(res['undefined_vars'])} 个"
+    )
+    if res["undefined_vars"]:
+        print(f"  未定义变量：{', '.join(res['undefined_vars'])}")
+    print(
+        f"- 关键帧检查：共 {res['keyframes_count']} 个 @keyframes，"
+        f"孤立 {len(res['orphaned_keyframes'])} 个"
+    )
+    if res["orphaned_keyframes"]:
+        print(f"  孤立关键帧：{', '.join(res['orphaned_keyframes'])}")
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Minimal UX Motion Guard E2E & Log Tool")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -724,6 +852,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_cmp.add_argument("before")
     p_cmp.add_argument("after")
     p_cmp.add_argument("--json", action="store_true")
+
+    p_assets = sub.add_parser("check-assets", help="Verify CSS custom properties and @keyframes consumption")
+    p_assets.add_argument("css_path")
+    p_assets.add_argument("--json", action="store_true")
 
     args = parser.parse_args(argv)
     if args.cmd == "audit":
@@ -754,6 +886,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             print(f"- 认知摩擦次数变化：{d['friction_delta']:+d} 次")
             print(f"- 重复手动税变化：{d['repeat_tax_delta']:+d} 次")
         return 0
+    if args.cmd == "check-assets":
+        asset_res = check_assets(Path(args.css_path))
+        if args.json:
+            print(json.dumps(asset_res, ensure_ascii=False, indent=2))
+        else:
+            _print_check_assets_human(asset_res)
+        return 0 if asset_res["ok"] else 1
     return 1
 
 
